@@ -50,11 +50,11 @@ a{color:var(--acc)} .err{color:var(--bad)} .note{color:var(--good);font-size:13p
 
 <div class="card" id="itemCard" hidden>
 <div id="itemHead"></div>
-<div class="row"><span class="mut">比价范围</span>
+<div class="row"><span id="rangeWrap"><span class="mut">比价范围</span>
 <span class="seg" id="rangeSeg">
 <button data-r="0.85">精确</button><button data-r="0.65" class="on">宽松</button><button data-r="0.45">很宽松</button>
-</span>
-<label class="mut"><input type="checkbox" id="sameBase" checked> 同底材</label>
+</span></span>
+<label class="mut" id="sameBaseLabel"><input type="checkbox" id="sameBase" checked> 同底材</label>
 <label class="mut"><input type="checkbox" id="sameIlvl"> 物等不低于</label>
 </div>
 <div id="mods"></div>
@@ -282,13 +282,20 @@ function parseItem(text){
   }
   return it;
 }
+function isUniqueMode(){return !!(item&&item.rarity==="unique"&&item.nameEn)}
 function renderItem(){
   $("itemCard").hidden=false;
+  const uniq=isUniqueMode();
+  $("rangeWrap").style.display=uniq?"none":"";
+  $("sameBaseLabel").style.display=uniq?"none":"";
   $("itemHead").innerHTML="<b>"+esc(item.name||item.base)+"</b> <span class=mut>"+esc(item.base)+
     (item.baseEn&&item.baseEn!==item.base?"（"+esc(item.baseEn)+"）":"")+
     (item.ilvl?" · 物等 "+item.ilvl:"")+" · "+({rare:"稀有",unique:"传奇",magic:"魔法",normal:"普通"}[item.rarity])+"</span>"+
-    (!item.baseEn&&item.base?"<div class=err>底材没对上英文名，将不按同底材搜索</div>":"");
+    (uniq?'<div class=note>传奇装备：按同名在售比价（'+esc(item.nameEn)+'），词缀固定不参与筛选'+(item.ilvl?'，可勾「物等不低于」限定物等':'')+'</div>'
+      :item.rarity==="unique"?'<div class=err>传奇名没对上英文名，回退按词缀比价</div>'
+      :!item.baseEn&&item.base?"<div class=err>底材没对上英文名，将不按同底材搜索</div>":"");
   $("mods").innerHTML=item.mods.map((m,i)=>{
+    if(uniq)return '<div class="mod unmapped"><input type=checkbox disabled><label>'+esc(m.text)+'</label><span class=tag>固定词缀</span></div>';
     if(!m.id)return '<div class="mod unmapped"><input type=checkbox disabled><label>'+esc(m.text)+'</label><span class=tag>未参与比价</span></div>';
     const min=m.val!=null?Math.floor(m.val*rangeRatio*10)/10:"";
     return '<div class=mod><input type=checkbox id="chk'+i+'" checked><label for="chk'+i+'">'+esc(m.text)+'</label>'+
@@ -319,6 +326,12 @@ const CLS_CAT=[[/dagger|匕首/i,"weapon.dagger"],[/claw|爪/i,"weapon.claw"],
 function itemCategory(){if(!item||!item.cls)return null;const c=toSimp(item.cls);
   for(const [re,cat] of CLS_CAT)if(re.test(c))return cat;return null}
 function buildQuery(mods,opt){
+  if(isUniqueMode()){ // 传奇属性固定：按传奇名+底材搜同名在售，不带词缀筛选
+    const q={status:{option:opt.status},name:item.nameEn,stats:[{type:"and",filters:[]}]};
+    if(item.baseEn)q.type=item.baseEn;
+    if(opt.ilvl&&item.ilvl)q.filters={type_filters:{filters:{ilvl:{min:item.ilvl}}}};
+    return {query:q,sort:{price:"asc"}};
+  }
   const statMods=mods.filter(m=>m.kind!=="weapon"), wepMods=mods.filter(m=>m.kind==="weapon"&&m.min!=null);
   const q={status:{option:opt.status},stats:[{type:opt.count?"count":"and",
     filters:statMods.map(m=>{const f={id:m.id};if(m.min!=null)f.value={min:m.min};return f}),
@@ -352,7 +365,52 @@ function curToEx(amount,cur){
   const v=rate.cur[cur]; return v?amount*v:null;
 }
 const CUR_ZH={exalted:"崇高",divine:"神圣",chaos:"混沌",regal:"富豪",vaal:"瓦尔",alch:"点金",chance:"机会",annul:"剥离",mirror:"镜子",transmute:"蜕变",aug:"增幅",exalt:"崇高"};
+async function searchUnique(){
+  const btn=$("searchBtn");btn.disabled=true;searching=true;saveState();
+  const msg=t=>$("searchMsg").textContent=t;
+  const league=$("league").value, status=$("status").value;
+  const rounds=[
+    {label:"按当前条件",opt:{status,ilvl:$("sameIlvl").checked},unique:true},
+    ...(status!=="any"?[{label:"已放宽为全部交易方式（含离线挂单）并取消物等限制",opt:{status:"any",ilvl:false},unique:true}]:[]),
+  ];
+  try{
+    let found=null, baseBad=false;
+    for(let i=0;i<rounds.length;i++){
+      const r=rounds[i], q=buildQuery([],r.opt);
+      if(baseBad&&q.query.type)delete q.query.type;
+      msg("搜索同名传奇在售中…");
+      let s;
+      try{ s=await tradeFetch("https://www.pathofexile.com/api/trade2/search/poe2/"+encodeURIComponent(league),
+        {method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(q)},msg); }
+      catch(e){ if(/Unknown item base type/.test(e.message)&&q.query.type){ delete q.query.type; baseBad=true;
+        msg("底材名市集不认，改只按传奇名搜索…");
+        s=await tradeFetch("https://www.pathofexile.com/api/trade2/search/poe2/"+encodeURIComponent(league),
+          {method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(q)},msg);
+      } else throw e; }
+      const total=s.total??(s.result?s.result.length:0);
+      if(total>=3||i===rounds.length-1){found={s,total,round:r,query:q};break}
+      msg("同名在售只有 "+total+" 件，放宽交易方式再搜…");
+    }
+    const {s,total,round,query}=found;
+    let listings=[];
+    if(s.result&&s.result.length){
+      msg("拉取在售列表…");
+      const f=await tradeFetch("https://www.pathofexile.com/api/trade2/fetch/"+s.result.slice(0,10).join(",")+"?query="+encodeURIComponent(s.id),{},msg);
+      listings=(f.result||[]).filter(Boolean).map(r=>({
+        name:(r.item.name?r.item.name+" ":"")+r.item.typeLine,base:r.item.baseType||r.item.typeLine,
+        price:r.listing.price,account:r.listing.account.name,
+        ex:r.listing.price?curToEx(r.listing.price.amount,r.listing.price.currency):null,
+        ilvl:r.item.ilvl}));
+    }
+    renderResult(listings,total,round,query);
+    saveHist(listings,total);
+    msg("");
+  }catch(e){
+    msg("查价失败："+e.message+"。或点上面的官方市集链接手动看。");
+  }finally{btn.disabled=false;searching=false;saveState()}
+}
 async function search(){
+  if(isUniqueMode())return searchUnique();
   const mods=selectedMods();
   if(!mods.length){$("searchMsg").textContent="至少勾选一条能比价的词缀";return}
   const btn=$("searchBtn");btn.disabled=true;searching=true;saveState();
@@ -419,8 +477,10 @@ function renderResult(listings,total,round,query){
   const card=$("resultCard");card.hidden=false;
   const priced=listings.filter(l=>l.ex!=null).sort((a,b)=>a.ex-b.ex);
   let html="";
+  if(round.unique)html+='<div class=note>传奇装备「'+esc(item.name||item.nameEn)+'」同名在售比价，词缀固定不参与筛选。</div>';
   if(!listings.length){
-    html="<b>没搜到可比价的在售装备（共 0 件）</b><div class=mut>试着取消几条词缀或换「全部」交易方式。</div>";
+    html+="<b>"+(round.unique?"没搜到同名传奇在售（共 0 件）":"没搜到可比价的在售装备（共 0 件）")+"</b><div class=mut>"+
+      (round.unique?"试着换「全部」交易方式，或确认赛季选对了。":"试着取消几条词缀或换「全部」交易方式。")+"</div>";
   }else if(priced.length){
     const low=priced[0].ex, med=priced[Math.floor(priced.length/2)].ex, high=priced[priced.length-1].ex;
     const suggest=priced.length>1?(low+priced[1].ex)/2:low; // 参考最低~第2低，不取中位/最高
