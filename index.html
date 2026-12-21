@@ -388,7 +388,7 @@ async function searchUnique(){
           {method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(q)},msg);
       } else throw e; }
       const total=s.total??(s.result?s.result.length:0);
-      if(total>=3||i===rounds.length-1){found={s,total,round:r,query:q};break}
+      if(total>=3||i===rounds.length-1){r.baseBad=baseBad;found={s,total,round:r,query:q};break}
       msg("同名在售只有 "+total+" 件，放宽交易方式再搜…");
     }
     const {s,total,round,query}=found;
@@ -479,8 +479,9 @@ function renderResult(listings,total,round,query){
   let html="";
   if(round.unique)html+='<div class=note>传奇装备「'+esc(item.name||item.nameEn)+'」同名在售比价，词缀固定不参与筛选。</div>';
   if(!listings.length){
-    html+="<b>"+(round.unique?"没搜到同名传奇在售（共 0 件）":"没搜到可比价的在售装备（共 0 件）")+"</b><div class=mut>"+
-      (round.unique?"试着换「全部」交易方式，或确认赛季选对了。":"试着取消几条词缀或换「全部」交易方式。")+"</div>";
+    html+="<b>"+(round.unique?"该赛季暂无同名传奇在售（共 0 件）":"没搜到可比价的在售装备（共 0 件）")+"</b><div class=mut>"+
+      (round.unique?"已放宽到含离线挂单仍无在售。点下方官方市集链接可核对；若游戏里确实有这件传奇，可能是名称或底材译名与市集对不上。":"试着取消几条词缀或换「全部」交易方式。")+"</div>";
+    if(round.unique&&round.baseBad)html+='<div class=err>注意：底材「'+esc(item.baseEn||item.base)+'」市集不认，这件传奇可能不在 PoE2 里，或译名对不上，所以按同名也搜不到。</div>';
   }else if(priced.length){
     const low=priced[0].ex, med=priced[Math.floor(priced.length/2)].ex, high=priced[priced.length-1].ex;
     const suggest=priced.length>1?(low+priced[1].ex)/2:low; // 参考最低~第2低，不取中位/最高
