@@ -681,19 +681,29 @@ function detectTag(rawLine){
 }
 
 /* ---------- 装备解析 ---------- */
+function stripBilingual(s){
+  // 剥离社区汉化补丁里的 [English] 双语标注，例如：物品等级[Item Level]: 81 / 精工箭袋[Primed Quiver]
+  return (s||"").replace(/\[[A-Za-z0-9'’\-:,.\s()]+\]/g,"").replace(/\s{2,}/g," ").trim();
+}
+function extractBracketEn(s){
+  const m=(s||"").match(/\[([A-Za-z][A-Za-z0-9'’\- ]+)\]/);
+  return m?m[1].replace(/’/g,"'").trim():"";
+}
 function stripQualityPrefix(s){
-  return (s||"").trim()
+  return stripBilingual(s)
     .replace(/^(?:Superior|Sanctified)\s+/i,"")
     .replace(/^(?:精良的|優質的|优质的|卓越的|精良|優質|优质|圣化的|聖化的)\s*/,"")
     .trim();
 }
 function lookupName(raw){
   if(!raw)return "";
+  const brEn=extractBracketEn(raw);
   const cleaned=stripQualityPrefix(raw);
   if(names[cleaned])return names[cleaned];
   const sc=toSimp(cleaned);
   if(names[sc])return names[sc];
-  if(/^[A-Za-z0-9'\- ]+$/.test(cleaned))return cleaned;
+  if(/^[A-Za-z0-9'’\- ]+$/.test(cleaned))return cleaned.replace(/’/g,"'");
+  if(brEn)return brEn;
   return "";
 }
 function parseItem(text){
@@ -704,20 +714,21 @@ function parseItem(text){
   const PROP_SKIP=/^(?:quality|品质|requirements|需求|requires|level|等级|str|dex|int|力量|敏捷|智慧|sockets|插槽|stack size|堆叠|note|备注|护甲|闪避值|能量护盾|格挡率|格挡几率|armour|evasion rating|energy shield|block chance|weapon range|武器范围|charm slots|护符栏位|咒符栏位|spirit|精魂|reloads|装填|limited to|限制|radius|范围|charges|充能|lasts|持续|recovers|回复)\s*[:：]/i;
 
   let modLines=[];
+  let rawBase="", rawName="";
   if(rawBlocks.length>=2){
     // 首段专门提取类别、稀有度、名称、底材（彻底避免词缀污染底材）
     const headLines=[];
     for(const ln of rawBlocks[0]){
       if(/^\{/.test(ln))continue;
-      const sl=toSimp(ln);let m;
+      const sl=toSimp(stripBilingual(ln));let m;
       if(m=sl.match(/^(?:Item Class|物品类别|物品分类|物品种类)\s*[:：]\s*(.+)/i)){it.cls=m[1].trim();continue}
       if(m=sl.match(/^(?:Rarity|稀有度)\s*[:：]\s*(.+)/i)){
         const r=m[1].toLowerCase();
         it.rarity=/unique|传奇/.test(r)?"unique":/magic|魔法/.test(r)?"magic":/normal|普通/.test(r)?"normal":"rare";continue}
       headLines.push(ln);
     }
-    if(it.rarity==="rare"||it.rarity==="unique"){it.name=headLines[0]||"";it.base=headLines[1]||""}
-    else{it.base=headLines[0]||""}
+    if(it.rarity==="rare"||it.rarity==="unique"){rawName=headLines[0]||"";rawBase=headLines[1]||""}
+    else{rawBase=headLines[0]||""}
     // 其余段落提取属性与词缀
     for(const blk of rawBlocks.slice(1)){
       // 跳过纯风味文字段（仅出现于传奇末尾且不含数字与冒号）
@@ -725,7 +736,7 @@ function parseItem(text){
       if(!hasDigitOrColon&&it.rarity==="unique")continue;
       for(const ln of blk){
         if(/^\{/.test(ln))continue;
-        const sl=toSimp(ln);let m;
+        const sl=toSimp(stripBilingual(ln));let m;
         if(STANDALONE_SKIP.test(sl))continue;
         if(m=sl.match(/^(?:Item Level|物品等级)\s*[:：]\s*(\d+)/i)){it.ilvl=+m[1];continue}
         if(m=sl.match(/^(?:Physical Damage|物理伤害)\s*[:：]\s*([\d.]+)\s*(?:-|–|~|到|至)\s*([\d.]+)/i)){wp.phys=[+m[1],+m[2]];continue}
@@ -746,7 +757,7 @@ function parseItem(text){
     const head=[];
     for(const ln of lines){
       if(/^\{/.test(ln))continue;
-      const sl=toSimp(ln);let m;
+      const sl=toSimp(stripBilingual(ln));let m;
       if(STANDALONE_SKIP.test(sl))continue;
       if(m=sl.match(/^(?:Item Class|物品类别|物品分类|物品种类)\s*[:：]\s*(.+)/i)){it.cls=m[1].trim();continue}
       if(m=sl.match(/^(?:Rarity|稀有度)\s*[:：]\s*(.+)/i)){
@@ -764,12 +775,13 @@ function parseItem(text){
       head.push(ln);
     }
     const idx=(it.rarity==="rare"||it.rarity==="unique")?2:1;
-    if(idx===2){it.name=head[0]||"";it.base=head[1]||""}else{it.base=head[0]||""}
+    if(idx===2){rawName=head[0]||"";rawBase=head[1]||""}else{rawBase=head[0]||""}
     modLines=head.slice(idx);
   }
 
-  it.base=stripQualityPrefix(it.base);
-  it.baseEn=lookupName(it.base);
+  it.name=stripBilingual(rawName);
+  it.base=stripQualityPrefix(rawBase);
+  it.baseEn=lookupName(rawBase);
   if(!it.baseEn&&it.base){
     const sb=toSimp(it.base);
     let best="";
@@ -781,7 +793,7 @@ function parseItem(text){
       }
     }
   }
-  it.nameEn=lookupName(it.name);
+  it.nameEn=lookupName(rawName);
   const cat=catFromCls(it.cls);
 
   if(wp.aps&&(wp.phys||wp.ele.length||wp.crit)){
@@ -967,17 +979,26 @@ function buildRounds(mods,status,sameBase,sameIlvl){
   const dropWeapon=ms=>ms.map(m=>m.kind==="weapon"?{...m,min:null}:m);
   const statCount=mods.filter(m=>m.kind!=="weapon").length;
   if(statCount>0){
-    const c2=Math.max(1,Math.ceil(statCount*0.6));
     const c3=Math.max(1,Math.ceil(statCount*0.4));
-    const r2Opt=statCount<=2
-      ?{status,base:false,ilvl:false}
-      :{status,base:false,ilvl:false,count:c2};
-    const r2Label=statCount<=2
-      ?"保留类别，去掉底材/物等/DPS，词缀下限×0.65"
-      :"保留类别，去掉底材/物等/DPS，词缀下限×0.7 且至少 "+c2+"/"+statCount+" 条达标";
+    let r2Opt, r2Label, r2Factor;
+    if(statCount>=5){
+      const c2=statCount-1;
+      r2Factor=0.85;
+      r2Opt={status,base:sameBase,ilvl:false,count:c2};
+      r2Label="保留类别"+(sameBase?"与底材":"")+"，取消物等/DPS，词缀下限×0.85 且至少 "+c2+"/"+statCount+" 条达标";
+    }else if(statCount>=3){
+      const c2=statCount-1;
+      r2Factor=0.82;
+      r2Opt={status,base:false,ilvl:false,count:c2};
+      r2Label="保留类别，去掉底材/物等/DPS，词缀下限×0.82 且至少 "+c2+"/"+statCount+" 条达标";
+    }else{
+      r2Factor=0.75;
+      r2Opt={status,base:false,ilvl:false};
+      r2Label="保留类别，去掉底材/物等/DPS，词缀下限×0.75";
+    }
     return [
       {tier:1,label:"精确匹配",mods,opt:{status,base:sameBase,ilvl:sameIlvl}},
-      {tier:2,label:r2Label,mods:dropWeapon(scale(mods,statCount<=2?0.65:0.7)),opt:r2Opt},
+      {tier:2,label:r2Label,mods:dropWeapon(scale(mods,r2Factor)),opt:r2Opt},
       {tier:3,label:"大幅放宽（含离线，不限下限，至少 "+c3+"/"+statCount+" 条词缀存在）",mods:noMin(mods),opt:{status:"any",base:false,ilvl:false,count:c3}},
     ];
   }
@@ -1068,7 +1089,7 @@ async function search(bypass=false){
   const rounds=buildRounds(mods,status,$("sameBase").checked,$("sameIlvl").checked);
   const statCount=mods.filter(m=>m.kind!=="weapon").length;
   try{
-    let found=null, baseBad=false, anyCache=false;
+    let found=null, prevBest=null, baseBad=false, anyCache=false;
     const seen=new Set();
     for(let i=0;i<rounds.length;i++){
       const r=rounds[i], q=buildQuery(r.mods,r.opt);
@@ -1088,9 +1109,17 @@ async function search(bypass=false){
       }
       if(res.fromCache)anyCache=true;
       const s=res.data, total=s.total??(s.result?s.result.length:0);
-      const stop=(i===0&&total>=5)||(i===1&&(total>=4||(statCount>=4&&total>=3)))||i===rounds.length-1;
+      // 若上一轮已有 >=2 件精确同类，而放宽后样本暴涨至 >=2000，则回退精确样本防稀释
+      if(prevBest&&prevBest.total>=2&&total>=2000){
+        prevBest.round.baseBad=baseBad;
+        prevBest.round.floodFallback=true;
+        found=prevBest;
+        break;
+      }
+      if(total>=2)prevBest={s,total,round:r,query:q};
+      const stop=(i===0&&(total>=5||(statCount>=5&&total>=3)))||(i===1&&(total>=4||(statCount>=4&&total>=3)))||i===rounds.length-1;
       if(stop){r.baseBad=baseBad;found={s,total,round:r,query:q};break}
-      msg("同类只有 "+total+" 件，自动放宽再搜…");
+      msg("同类只有 "+total+" 件，温和放宽再搜…");
     }
     const {s,total,round,query}=found;
     let listings=[];
@@ -1129,11 +1158,12 @@ function computeEstimate(listings,total,round){
   // 低可信度：只给价格区间，不给精确建议价
   const isLowConf=priced.length<3||total<3||(round.tier===3&&priced.length<5);
   if(isLowConf){
-    return {mode:"range",priced,low,med,high,sampleCount,spread,lowball,medIlvl,ilvlDiff,heavyIlvlGap};
+    return {mode:"range",priced,low,med,high,sampleCount,spread,lowball,medIlvl,ilvlDiff,heavyIlvlGap,tooBroad:false};
   }
+  const tooBroad=!round.unique&&round.tier>=2&&total>=1000;
   const anchor=lowball?(priced[1].ex+priced[2].ex)/2:(low+priced[1].ex)/2;
-  const isMedConf=sampleCount<5||spread>10||heavyIlvlGap||round.tier===3;
-  return {mode:isMedConf?"cautious":"solid",suggest:anchor,priced,low,med,high,sampleCount,spread,lowball,medIlvl,ilvlDiff,heavyIlvlGap};
+  const isMedConf=sampleCount<5||spread>10||heavyIlvlGap||round.tier===3||tooBroad;
+  return {mode:isMedConf?"cautious":"solid",suggest:anchor,priced,low,med,high,sampleCount,spread,lowball,medIlvl,ilvlDiff,heavyIlvlGap,tooBroad};
 }
 function renderResult(listings,total,round,query,fromCache=false){
   const card=$("resultCard");card.hidden=false;
@@ -1188,6 +1218,12 @@ function renderResult(listings,total,round,query,fromCache=false){
     if(est.lowball)html+='<div class="alert warn">最低 1 件（'+fmtEx(est.priced[0].ex)+' 崇高）远低于第 2 低（'+fmtEx(est.priced[1].ex)+' 崇高），疑似压价单，建议锚点已自动顺延。</div>';
     if(est.sampleCount<5)html+='<div class="alert bad">有效样本偏少（'+est.sampleCount+' 件），估价波动较大，建议手动对比官方市集前几件。</div>';
     if(est.spread>10)html+='<div class="alert warn">价格分散（最低 '+fmtEx(est.low)+' ~ 最高 '+fmtEx(est.high)+' 崇高，差 '+Math.round(est.spread)+' 倍），高价多半是乱挂，仅参考低价几件。</div>';
+  }
+  if(est.tooBroad){
+    html+='<div class="alert warn">放宽后样本过于宽泛（共 '+total+' 件），低价前排多半混入低配/少词缀装备，实际价值可能高于此估价；建议切换「精确」档或点官方市集链接微调。</div>';
+  }
+  if(round.floodFallback){
+    html+='<div class="note">放宽档命中数过高（≥2000 件），已自动保留上一档更精确的同类样本防稀释。</div>';
   }
   if(est.heavyIlvlGap){
     html+='<div class="alert warn">跨物等比价提示：当前物等 '+item.ilvl+'，在售样本中位物等 '+est.medIlvl+'（差 '+(est.ilvlDiff>0?"+":"")+est.ilvlDiff+'），估价可能'+(est.ilvlDiff>0?"偏高":"偏低")+'。</div>';
