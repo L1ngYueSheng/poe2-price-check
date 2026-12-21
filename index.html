@@ -25,9 +25,13 @@ select,input[type=number]{background:#120e0a;color:var(--txt);border:1px solid v
 table{width:100%;border-collapse:collapse;font-size:13px}td,th{padding:6px 4px;border-bottom:1px solid #2c2318;text-align:left}
 a{color:var(--acc)} .err{color:var(--bad)} .note{color:var(--good);font-size:13px}
 .hist{font-size:13px;color:var(--mut)} .hist div{padding:5px 0;border-bottom:1px dashed #2c2318}
+.poe2nav{display:flex;gap:8px;flex-wrap:wrap;margin:0 0 14px}
+.poe2nav a{color:#e8dcc3;text-decoration:none;border:1px solid #4a3a20;border-radius:20px;padding:6px 16px;font-size:14px;background:#2a2114}
+.poe2nav a.on{background:#c8a24a;color:#14100c;font-weight:700;border-color:#c8a24a}
 </style>
 </head>
 <body><main>
+<nav class="poe2nav"><a href="https://l1ngyuesheng.github.io/poe2-price-check/" class=on>装备查价</a><a href="https://l1ngyuesheng.github.io/poe2-prices/">通货物价</a><a href="https://l1ngyuesheng.github.io/poe2-names/">简繁对照</a></nav>
 <h1>PoE2 装备查价</h1>
 <div class="sub">网页版只支持文本粘贴：游戏里鼠标悬停装备按 Ctrl+C，粘贴到下面（英文 / 简体中文都行）。截图识别请用 Muse 里的空间版。数据来自国际服官方市集，价格换算成崇高石。</div>
 
@@ -71,6 +75,11 @@ a{color:var(--acc)} .err{color:var(--bad)} .note{color:var(--good);font-size:13p
 const $=id=>document.getElementById(id);
 const LEAGUES=["Conquerors of Wraeclast","HC Conquerors of Wraeclast","Standard","Hardcore"];
 let statsByTpl=new Map(), names={}, rate={divine:310,chaos:12.7,cur:{}}, item=null, rangeRatio=0.65;
+const SS='poe2pc_state';let resultHtml='',resultAt='';
+function saveState(){try{const mods=item?item.mods.map((m,i)=>{const c=$("chk"+i);return c?{chk:c.checked,min:$("min"+i).value}:null}):null;
+  sessionStorage.setItem(SS,JSON.stringify({input:$("input").value,league:$("league").value,status:$("status").value,
+  rangeRatio,sameBase:$("sameBase").checked,sameIlvl:$("sameIlvl").checked,item,mods,resultHtml,resultAt}))}catch(e){}}
+function loadState(){try{return JSON.parse(sessionStorage.getItem(SS)||'null')}catch(e){return null}}
 
 const PROXIES=[
  u=>"https://corsproxy.site/?"+u,
@@ -236,7 +245,7 @@ function renderItem(){
     return '<div class=mod><input type=checkbox id="chk'+i+'" checked><label for="chk'+i+'">'+esc(m.text)+'</label>'+
       '<span class=mut>下限</span><input type=number id="min'+i+'" step="any" value="'+min+'"></div>';
   }).join("")||'<div class=mut>没解析到词缀，检查一下粘贴的文本</div>';
-  document.querySelectorAll("#mods input").forEach(el=>el.oninput=updateTradeLink);
+  document.querySelectorAll("#mods input").forEach(el=>el.oninput=()=>{updateTradeLink();saveState()});
   updateTradeLink();
 }
 function esc(s){return String(s).replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]))}
@@ -341,7 +350,7 @@ function renderResult(listings,total,round,query){
         (l.price?l.price.amount+" "+(CUR_ZH[l.price.currency]||l.price.currency):"—")+"</td><td>"+
         (l.ex!=null?fmtEx(l.ex):"—")+"</td><td>"+esc(l.account)+"</td></tr>").join("")+"</table>";
   }
-  card.innerHTML=html;
+  card.innerHTML=html;resultHtml=html;resultAt=new Date().toLocaleString("zh-CN",{hour12:false});saveState();
   card.scrollIntoView({behavior:"smooth"});
 }
 function saveHist(listings,total){
@@ -350,6 +359,20 @@ function saveHist(listings,total){
   h.unshift({t:new Date().toLocaleString("zh-CN",{hour12:false}),name:item.name||item.base,base:item.base,
     total,suggest:priced.length?fmtEx(priced[Math.min(2,priced.length-1)].ex):null,league:$("league").value});
   localStorage.setItem("poe2pc_hist",JSON.stringify(h.slice(0,20)));renderHist();
+(function(){const st=loadState();if(!st)return;
+  if(st.input)$("input").value=st.input;
+  if(st.league)$("league").value=st.league;
+  if(st.status)$("status").value=st.status;
+  if(st.rangeRatio){rangeRatio=st.rangeRatio;
+    document.querySelectorAll("#rangeSeg button").forEach(x=>x.classList.toggle("on",+x.dataset.r===rangeRatio));}
+  $("sameBase").checked=st.sameBase!==false;$("sameIlvl").checked=!!st.sameIlvl;
+  if(st.item){item=st.item;renderItem();
+    if(st.mods)st.mods.forEach((m,i)=>{if(!m)return;const c=$("chk"+i);if(c){c.checked=m.chk;$("min"+i).value=m.min}});
+    updateTradeLink();}
+  if(st.resultHtml){resultHtml=st.resultHtml;resultAt=st.resultAt||'';
+    const card=$("resultCard");card.hidden=false;
+    card.innerHTML='<div class=mut>上次查询结果'+(resultAt?'（'+esc(resultAt)+'）':'')+'，切回来已恢复，未重新查价</div>'+resultHtml;}
+})();
 }
 function renderHist(){
   const h=JSON.parse(localStorage.getItem("poe2pc_hist")||"[]");
@@ -361,18 +384,19 @@ function renderHist(){
 $("league").innerHTML=LEAGUES.map(l=>'<option>'+l+'</option>').join("");
 $("parseBtn").onclick=()=>{
   const t=$("input").value.trim();if(!t)return;
-  item=parseItem(t);renderItem();
+  item=parseItem(t);renderItem();saveState();
 };
 $("sampleBtn").onclick=()=>{
   $("input").value=["Item Class: Rings","Rarity: Rare","Doom Loop","Unset Ring","--------","Item Level: 82","--------",
   "+85 to maximum Life","+38% to Fire Resistance","+31% to Lightning Resistance","+27 to Dexterity","15% increased Rarity of Items found"].join("\n");
-  item=parseItem($("input").value);renderItem();
+  item=parseItem($("input").value);renderItem();saveState();
 };
 $("searchBtn").onclick=search;
-$("status").onchange=updateTradeLink;$("sameBase").onchange=updateTradeLink;$("sameIlvl").onchange=updateTradeLink;$("league").onchange=updateTradeLink;
+["status","sameBase","sameIlvl","league"].forEach(id=>$(id).onchange=()=>{updateTradeLink();saveState()});
+$("input").addEventListener("input",saveState);
 document.querySelectorAll("#rangeSeg button").forEach(b=>b.onclick=()=>{
   document.querySelectorAll("#rangeSeg button").forEach(x=>x.classList.remove("on"));b.classList.add("on");
-  rangeRatio=+b.dataset.r; if(item)renderItem();
+  rangeRatio=+b.dataset.r; if(item)renderItem(); saveState();
 });
 renderHist();
 Promise.all([
