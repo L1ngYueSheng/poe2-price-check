@@ -304,6 +304,20 @@ function selectedMods(){
     const v=parseFloat($("min"+i).value);out.push({id:m.id,text:m.text,val:m.val,min:isNaN(v)?null:v,kind:m.kind||'stat',key:m.key||null});}});
   return out;
 }
+const CLS_CAT=[[/dagger|匕首/i,"weapon.dagger"],[/claw|爪/i,"weapon.claw"],
+ [/one hand sword|单手剑/i,"weapon.onesword"],[/one hand axe|单手斧/i,"weapon.oneaxe"],[/one hand mace|单手锤/i,"weapon.onemace"],
+ [/spear|长矛/i,"weapon.spear"],[/flail|连枷/i,"weapon.flail"],
+ [/two hand sword|双手剑/i,"weapon.twosword"],[/two hand axe|双手斧/i,"weapon.twoaxe"],[/two hand mace|双手锤/i,"weapon.twomace"],
+ [/quarterstaff|细杖|武杖/i,"weapon.warstaff"],[/talisman|魔符/i,"weapon.talisman"],
+ [/crossbow|弩/i,"weapon.crossbow"],[/bow|弓/i,"weapon.bow"],
+ [/wand|魔杖/i,"weapon.wand"],[/sceptre|权杖/i,"weapon.sceptre"],[/staff|长杖|法杖/i,"weapon.staff"],
+ [/helmet|头盔|头部/i,"armour.helmet"],[/body armour|胸甲|身甲/i,"armour.chest"],[/glove|手套/i,"armour.gloves"],
+ [/boot|靴/i,"armour.boots"],[/quiver|箭袋/i,"armour.quiver"],[/buckler|圆盾/i,"armour.buckler"],
+ [/focus|foci|法器/i,"armour.focus"],[/shield|盾/i,"armour.shield"],
+ [/amulet|项链/i,"accessory.amulet"],[/belt|腰带/i,"accessory.belt"],[/ring|戒指/i,"accessory.ring"],
+ [/jewel|珠宝/i,"jewel"],[/life flask|生命药剂/i,"flask.life"],[/mana flask|魔力药剂/i,"flask.mana"],[/charm|护符/i,"flask.charm"]];
+function itemCategory(){if(!item||!item.cls)return null;const c=toSimp(item.cls);
+  for(const [re,cat] of CLS_CAT)if(re.test(c))return cat;return null}
 function buildQuery(mods,opt){
   const statMods=mods.filter(m=>m.kind!=="weapon"), wepMods=mods.filter(m=>m.kind==="weapon"&&m.min!=null);
   const q={status:{option:opt.status},stats:[{type:opt.count?"count":"and",
@@ -311,7 +325,8 @@ function buildQuery(mods,opt){
     ...(opt.count?{value:{min:Math.min(opt.count,statMods.length)}}:{})}]};
   if(opt.base&&item.baseEn)q.type=item.baseEn;
   if(item.rarity==="unique"&&item.nameEn)q.name=item.nameEn;
-  const tf={}; if(item.rarity!=="unique")tf.rarity={option:item.rarity};
+  const tf={}; const cat=itemCategory(); if(cat)tf.category={option:cat}; // 类别永不放宽，防跨类别比价
+  if(item.rarity!=="unique")tf.rarity={option:item.rarity};
   if(opt.ilvl&&item.ilvl)tf.ilvl={min:item.ilvl};
   q.filters={};
   if(Object.keys(tf).length)q.filters.type_filters={filters:tf};
@@ -351,7 +366,7 @@ async function search(){
   const rounds=statCount?[
     {label:"按当前条件",mods,opt:{status,base:$("sameBase").checked,ilvl:$("sameIlvl").checked}},
     {label:"已再降下限",mods:scale(mods,0.7),opt:{status,base:$("sameBase").checked,ilvl:false}},
-    {label:"已放宽为至少 "+Math.max(1,Math.ceil(statCount*0.6))+" 条词缀达标，并取消底材/物等/DPS 限制",
+    {label:"已放宽为至少 "+Math.max(1,Math.ceil(statCount*0.6))+" 条词缀达标，并取消底材/物等/DPS 限制（保留装备类别）",
      mods:dropWeapon(scale(mods,0.7)),opt:{status,base:false,ilvl:false,count:Math.max(1,Math.ceil(statCount*0.6))}},
     {label:"已放宽到只要求词缀存在（至少 "+Math.max(1,Math.ceil(statCount/2))+" 条，含离线挂单）",
      mods:noMin(mods),opt:{status:"any",base:false,ilvl:false,count:Math.max(1,Math.ceil(statCount/2))}},
@@ -360,7 +375,7 @@ async function search(){
   ]:[
     {label:"按当前条件",mods,opt:{status,base:$("sameBase").checked,ilvl:$("sameIlvl").checked}},
     {label:"已再降下限",mods:scale(mods,0.7),opt:{status,base:$("sameBase").checked,ilvl:false}},
-    {label:"已大幅降低 DPS 下限并取消底材限制",mods:scale(mods,0.4),opt:{status,base:false,ilvl:false}},
+    {label:"已大幅降低 DPS 下限并取消底材限制（保留装备类别）",mods:scale(mods,0.4),opt:{status,base:false,ilvl:false}},
     {label:"已放宽到最宽（含离线挂单）",mods:scale(mods,0.2),opt:{status:"any",base:false,ilvl:false}},
   ];
   try{
@@ -387,7 +402,7 @@ async function search(){
       msg("拉取在售列表…");
       const f=await tradeFetch("https://www.pathofexile.com/api/trade2/fetch/"+s.result.slice(0,10).join(",")+"?query="+encodeURIComponent(s.id),{},msg);
       listings=(f.result||[]).filter(Boolean).map(r=>({
-        name:(r.item.name?r.item.name+" ":"")+r.item.typeLine,
+        name:(r.item.name?r.item.name+" ":"")+r.item.typeLine,base:r.item.baseType||r.item.typeLine,
         price:r.listing.price,account:r.listing.account.name,
         ex:r.listing.price?curToEx(r.listing.price.amount,r.listing.price.currency):null,
         ilvl:r.item.ilvl}));
@@ -407,17 +422,19 @@ function renderResult(listings,total,round,query){
   if(!listings.length){
     html="<b>没搜到可比价的在售装备（共 0 件）</b><div class=mut>试着取消几条词缀或换「全部」交易方式。</div>";
   }else if(priced.length){
-    const low=priced[0].ex, med=priced[Math.floor(priced.length/2)].ex;
-    const suggest=priced[Math.min(2,priced.length-1)].ex;
-    html='<div class=mut>建议挂价（参考最便宜几件）</div><div class=price>'+fmtEx(suggest)+' 崇高'+
+    const low=priced[0].ex, med=priced[Math.floor(priced.length/2)].ex, high=priced[priced.length-1].ex;
+    const suggest=priced.length>1?(low+priced[1].ex)/2:low; // 参考最低~第2低，不取中位/最高
+    html='<div class=mut>建议挂价（参考最低价~第2低之间）</div><div class=price>'+fmtEx(suggest)+' 崇高'+
       (suggest>=rate.divine*0.5?" ≈ "+fmtEx(suggest/rate.divine)+" 神圣":"")+'</div>'+
       '<div class=mut>在售共 '+total+' 件 · 最低 '+fmtEx(low)+' 崇高 · 中位 '+fmtEx(med)+' 崇高（1 神圣 ≈ '+Math.round(rate.divine)+' 崇高）</div>';
+    if(total<5||priced.length<5)html+='<div class=err>样本太少（'+Math.min(total,priced.length)+' 件），估价仅供参考，别按这个价直接挂。</div>';
+    if(low>0&&high/low>10)html+='<div class=err>价格很分散（最低 '+fmtEx(low)+' ~ 最高 '+fmtEx(high)+' 崇高，差 '+Math.round(high/low)+' 倍），高价多半是乱挂的，只参考低价几件。</div>';
   }
   if(round.label!=="按当前条件")html+='<div class=note>同类太少，'+esc(round.label)+'。</div>';
   html+='<div class=row><a target="_blank" rel="noopener" href="'+tradeUrl(query)+'">在官方市集打开这次搜索（属性已自动填好）</a></div>';
   if(listings.length){
     html+="<table><tr><th>装备</th><th>价格</th><th>≈崇高</th><th>卖家</th></tr>"+
-      listings.map(l=>"<tr><td>"+esc(l.name)+(l.ilvl?" <span class=mut>物等"+l.ilvl+"</span>":"")+"</td><td>"+
+      listings.map(l=>"<tr><td>"+esc(l.name)+(l.base&&l.base!==l.name?' <span class=tag>'+esc(l.base)+'</span>':"")+(l.ilvl?" <span class=mut>物等"+l.ilvl+"</span>":"")+"</td><td>"+
         (l.price?l.price.amount+" "+(CUR_ZH[l.price.currency]||l.price.currency):"—")+"</td><td>"+
         (l.ex!=null?fmtEx(l.ex):"—")+"</td><td>"+esc(l.account)+"</td></tr>").join("")+"</table>";
   }
@@ -428,7 +445,7 @@ function saveHist(listings,total){
   const priced=listings.filter(l=>l.ex!=null).sort((a,b)=>a.ex-b.ex);
   const h=JSON.parse(localStorage.getItem("poe2pc_hist")||"[]");
   h.unshift({t:new Date().toLocaleString("zh-CN",{hour12:false}),name:item.name||item.base,base:item.base,
-    total,suggest:priced.length?fmtEx(priced[Math.min(2,priced.length-1)].ex):null,league:$("league").value});
+    total,suggest:priced.length?fmtEx(priced.length>1?(priced[0].ex+priced[1].ex)/2:priced[0].ex):null,league:$("league").value});
   localStorage.setItem("poe2pc_hist",JSON.stringify(h.slice(0,20)));renderHist();
 }
 function renderHist(){
