@@ -33,7 +33,7 @@ a{color:var(--acc)} .err{color:var(--bad)} .note{color:var(--good);font-size:13p
 <body><main>
 <nav class="poe2nav"><a href="https://l1ngyuesheng.github.io/poe2-price-check/" class=on>装备查价</a><a href="https://l1ngyuesheng.github.io/poe2-prices/">通货物价</a><a href="https://l1ngyuesheng.github.io/poe2-names/">简繁对照</a></nav>
 <h1>PoE2 装备查价</h1>
-<div class="sub">网页版只支持文本粘贴：游戏里鼠标悬停装备按 Ctrl+C，粘贴到下面（英文 / 简体中文都行）。截图识别请用 Muse 里的空间版。数据来自国际服官方市集，价格换算成崇高石。</div>
+<div class="sub">网页版只支持文本粘贴：游戏里鼠标悬停装备按 Ctrl+C，粘贴到下面（英文 / 简体 / 繁体中文都行）。截图识别请用 Muse 里的空间版。数据来自国际服官方市集，价格换算成崇高石。</div>
 
 <div class="card">
 <textarea id="input" placeholder="把 Ctrl+C 复制的装备文本粘贴到这里…"></textarea>
@@ -189,44 +189,87 @@ const CN=[
  [/命中时有\s*([\d.]+)%\s*(?:的)?几率使敌人中毒|([\d.]+)%\s*几率中毒/,"#% chance to Poison on Hit"],
  [/([\d.]+)%\s*(?:提高|增加)药剂充能获取|([\d.]+)%\s*(?:提高|增加)药水充能/,"#% increased Flask Charges gained"],
  [/([\d.]+)%\s*(?:提高|增加)护符充能获取/,"#% increased Charm Charges gained"],
+ [/([\d.]+)%\s*(?:提高|增加)晕眩累积|增加\s*([\d.]+)%\s*晕眩累积/,"#% increased Stun Buildup"],
+ [/([\d.]+)%\s*(?:提高|增加)照亮范围|增加\s*([\d.]+)%\s*照亮范围/,"#% increased Light Radius"],
+ [/每击中一名敌人[，,]?\s*获得\s*([\d.]+)\s*(?:点)?生命/,"Gain # Life per Enemy Hit with Attacks"],
+ [/每击中一名敌人[，,]?\s*获得\s*([\d.]+)\s*(?:点)?魔力/,"Gain # Mana per Enemy Hit with Attacks"],
+ [/击中时获得\s*([\d.]+)\s*(?:点)?生命/,"Gain # Life per Enemy Hit with Attacks"],
+ [/击中时获得\s*([\d.]+)\s*(?:点)?魔力/,"Gain # Mana per Enemy Hit with Attacks"],
+ [/([\d.]+)%\s*(?:提高|增加)晕眩持续时间/,"#% increased Stun Duration"],
+ [/\+?([\d.]+)\s*(?:点)?晕眩门槛/,"# to Stun Threshold"],
+ [/([\d.]+)%\s*(?:提高|增加)异常状态幅度|([\d.]+)%\s*(?:提高|增加)异常幅度/,"#% increased Magnitude of Ailments you inflict"],
+ [/命中时有\s*([\d.]+)%\s*(?:的)?几率使敌人流血|([\d.]+)%\s*几率流血/,"#% chance to inflict Bleeding"],
+ [/([\d.]+)%\s*(?:提高|增加)点燃几率/,"#% increased chance to Ignite"],
+ [/([\d.]+)%\s*(?:提高|增加)感电几率/,"#% increased chance to Shock"],
+ [/([\d.]+)%\s*(?:提高|增加)冰缓几率/,"#% increased chance to Chill"],
+ [/([\d.]+)%\s*(?:提高|增加)冻结几率/,"#% increased chance to Freeze"],
+ [/每秒回复\s*([\d.]+)\s*(?:点)?生命/,"# Life Regeneration per second"],
+ [/每秒回复\s*([\d.]+)\s*(?:点)?魔力/,"# Mana Regeneration per second"],
+ [/([\d.]+)%\s*(?:提高|增加)护盾充能速度|([\d.]+)%\s*(?:提高|增加)能量护盾充能速度/,"#% increased Energy Shield Recharge Rate"],
+ [/\+?([\d.]+)%\s*法术格挡率|\+?([\d.]+)%\s*法术格挡几率/,"#% to Block chance"],
+ [/([\d.]+)%\s*(?:提高|增加)召唤生物攻击速度/,"Minions have #% increased Attack Speed"],
+ [/([\d.]+)%\s*(?:提高|增加)召唤生物移动速度/,"Minions have #% increased Movement Speed"],
+ [/所有火焰技能等级\s*\+([\d.]+)|\+([\d.]+)\s*所有火焰技能等级/,"# to Level of all Fire Skills"],
+ [/所有冰霜技能等级\s*\+([\d.]+)|\+([\d.]+)\s*所有冰霜技能等级/,"# to Level of all Cold Skills"],
+ [/所有闪电技能等级\s*\+([\d.]+)|\+([\d.]+)\s*所有闪电技能等级/,"# to Level of all Lightning Skills"],
+ [/所有混沌技能等级\s*\+([\d.]+)|\+([\d.]+)\s*所有混沌技能等级/,"# to Level of all Chaos Skills"],
+ [/所有物理技能等级\s*\+([\d.]+)|\+([\d.]+)\s*所有物理技能等级/,"# to Level of all Physical Skills"],
 ];
 
 /* ---------- 解析 ---------- */
-function normTpl(s){return s.replace(/\(\d+(?:\.\d+)?-\d+(?:\.\d+)?\)/g,"#").replace(/\d+(?:\.\d+)?/g,"#").replace(/^\+/,"").trim()}
+function normTpl(s){return s.replace(/\(\d+(?:\.\d+)?-\d+(?:\.\d+)?\)/g,"").replace(/\d+(?:\.\d+)?/g,"#").replace(/^\+/,"").trim()}
+const T2S={"傷":"伤","閃":"闪","擊":"击","敵":"敌","獲":"获","暈":"晕","積":"积","圍":"围","類":"类","種":"种","屬":"属","階":"阶","層":"层","綴":"缀","榮":"荣","護":"护","點":"点","殺":"杀","復":"复","應":"应","範":"范","後":"后","這":"这","個":"个","為":"为","與":"与","對":"对","時":"时","間":"间","開":"开","關":"关","門":"门","檻":"槛","電":"电","害":"害","性":"性","裝":"装","備":"备","鑲":"镶","嵌":"嵌","寶":"宝","石":"石","藥":"药","劑":"剂","符":"符","喚":"唤","靈":"灵","獸":"兽","眩":"眩","照":"照","亮":"亮","命":"命","中":"中","值":"值","率":"率","暴":"暴","每":"每","秒":"秒","攻":"攻","次":"次","數":"数","物":"物","理":"理","元":"元","素":"素","混":"混","沌":"沌","火":"火","焰":"焰","冰":"冰","霜":"霜","冷":"冷","抗":"抗","最":"最","大":"大","魔":"魔","力":"力","能":"能","量":"量","盾":"盾","精":"精","魂":"魂","敏":"敏","捷":"捷","智":"智","慧":"慧","甲":"甲","避":"避","移":"移","動":"动","速":"速","度":"度","施":"施","法":"法","加":"加","成":"成","倍":"倍","附":"附","至":"至","提":"提","高":"高","增":"增","近":"近","戰":"战","投":"投","射":"射","效":"效","果":"果","技":"技","持":"持","續":"续","卻":"却","回":"回","人":"人","品":"品","稀":"稀","有":"有","格":"格","擋":"挡","幾":"几","所":"所","等":"等","級":"级","召":"召","生":"生","造":"造","額":"额","外":"外","毒":"毒","充":"充","取":"取","腐":"腐","化":"化","血":"血","同":"同","於":"于","前":"前","捕":"捕","捉":"捉","春":"春","之":"之","軍":"军","傳":"传","奇":"奇","鑑":"鉴","定":"定","未":"未","已":"已","鏡":"镜","像":"像","堆":"堆","疊":"叠","插":"插","槽":"槽","需":"需","求":"求","質":"质","分":"分","耀":"耀","剖":"剖","刀":"刀","匕":"匕","首":"首","文":"文","破":"破","裂":"裂","基":"基","底":"底","隱":"隐","式":"式","得":"得","累":"累","異":"异","常":"常","狀":"状","態":"态","幅":"幅","流":"流","燃":"燃","感":"感","緩":"缓","凍":"冻","結":"结","閾":"阈","水":"水"};
+function toSimp(x){return x.replace(/[\u4e00-\u9fff]/g,c=>T2S[c]||c)}
 function parseItem(text){
-  const lines=text.split(/\r?\n/).map(s=>s.trim()).filter(Boolean);
-  const it={name:"",base:"",rarity:"rare",ilvl:0,mods:[]};
-  let head=[];
+  const lines=text.split(/\r?\n/).map(x=>x.trim()).filter(Boolean);
+  const it={name:"",base:"",rarity:"rare",ilvl:0,mods:[],weapon:null};
+  let head=[];const wp={phys:null,ele:[],crit:null,aps:null};
   for(const ln of lines){
     if(ln==="--------")continue;
-    let m;
-    if(m=ln.match(/^(?:Item Class|物品类别|物品分類)[:：]\s*(.+)/)){it.cls=m[1];continue}
-    if(m=ln.match(/^(?:Rarity|稀有度)[:：]\s*(.+)/)){
+    if(/^\{/.test(ln))continue; // { 前缀/后缀 (阶层: N) } 说明行
+    const sl=toSimp(ln);let m;
+    if(m=sl.match(/^(?:Item Class|物品类别|物品分类|物品种类)[:：]\s*(.+)/)){it.cls=m[1];continue}
+    if(m=sl.match(/^(?:Rarity|稀有度)[:：]\s*(.+)/)){
       const r=m[1].toLowerCase();
-      it.rarity=/unique|传奇|傳奇/.test(r)?"unique":/magic|魔法/.test(r)?"magic":/normal|普通/.test(r)?"normal":"rare";continue}
-    if(m=ln.match(/^(?:Item Level|物品等级|物品等級)[:：]\s*(\d+)/)){it.ilvl=+m[1];continue}
-    if(/^(Quality|品质|品質|Requirements|需求|Level|等级|等級|Str|Dex|Int|力量|敏捷|智慧|Sockets|插槽|Stack Size|堆叠|Corrupted|已腐化|Mirrored|已镜像|Identified|未鉴定|Unidentified|Note|备注|物理伤害|元素伤害|暴击率|每秒攻击次数|护甲|闪避值|能量护盾|格挡率|Physical Damage|Elemental Damage|Critical Hit Chance|Attacks per Second|Armour|Evasion Rating|Energy Shield|Block chance)[:：]/.test(ln))continue;
+      it.rarity=/unique|传奇/.test(r)?"unique":/magic|魔法/.test(r)?"magic":/normal|普通/.test(r)?"normal":"rare";continue}
+    if(m=sl.match(/^(?:Item Level|物品等级)[:：]\s*(\d+)/)){it.ilvl=+m[1];continue}
+    if(m=sl.match(/^(?:Physical Damage|物理伤害)[:：]\s*([\d.]+)\s*(?:-|~|到|至)\s*([\d.]+)/)){wp.phys=[+m[1],+m[2]];continue}
+    if(m=sl.match(/^(?:Fire Damage|火焰伤害|Cold Damage|冰霜伤害|冰冷伤害|Lightning Damage|闪电伤害|Chaos Damage|混沌伤害|Elemental Damage|元素伤害)[:：]\s*([\d.]+)\s*(?:-|~|到|至)\s*([\d.]+)/)){wp.ele.push([+m[1],+m[2]]);continue}
+    if(m=sl.match(/^(?:Critical Hit Chance|暴击率)[:：]\s*([\d.]+)%/)){wp.crit=+m[1];continue}
+    if(m=sl.match(/^(?:Attacks per Second|每秒攻击次数)[:：]\s*([\d.]+)/)){wp.aps=+m[1];continue}
+    if(/^(Quality|品质|Requirements|需求|Level|等级|Str|Dex|Int|力量|敏捷|智慧|Sockets|插槽|Stack Size|堆叠|Corrupted|已腐化|Mirrored|已镜像|Identified|未鉴定|Unidentified|Note|备注|护甲|闪避值|能量护盾|格挡率|Armour|Evasion Rating|Energy Shield|Block chance|Weapon Range|武器范围)[:：]/.test(sl))continue;
+    if(/^(Requires|需求)[:：]/.test(sl))continue;
     head.push(ln);
   }
-  // 前两行非词缀行是名字/底材（稀有/传奇两行，魔法/普通一行）
   const isMod=ln=>/\d/.test(ln)&&/[a-zA-Z\u4e00-\u9fff]/.test(ln);
   let idx=0;
   if(it.rarity==="rare"||it.rarity==="unique"){it.name=head[0]||"";it.base=head[1]||"";idx=2}
   else{it.base=head[0]||"";idx=1}
-  // 魔法装底材带前后缀，尝试在 names 里找包含的底材
-  it.baseEn=names[it.base]||(/^[A-Za-z]/.test(it.base)?it.base:"");
-  if(!it.baseEn&&it.base){for(const k in names){if(it.base.includes(k)&&k.length>=3){it.baseEn=names[k];break}}}
-  it.nameEn=names[it.name]||(/^[A-Za-z]/.test(it.name)?it.name:"");
+  const lookup=n=>names[n]||names[toSimp(n)]||(/^[A-Za-z]/.test(n)?n:"");
+  it.baseEn=lookup(it.base);
+  if(!it.baseEn&&it.base){const sb=toSimp(it.base);
+    let best="";for(const k in names){const sk=toSimp(k);
+      if((it.base.includes(k)||sb.includes(sk))&&k.length>=3&&k.length>best.length){best=k;it.baseEn=names[k]}}}
+  it.nameEn=lookup(it.name);
+  if(wp.aps&&(wp.phys||wp.ele.length||wp.crit)){
+    it.weapon=wp;
+    if(wp.phys)it.mods.push({text:"物理 DPS ≈ "+Math.round((wp.phys[0]+wp.phys[1])/2*wp.aps),kind:"weapon",key:"pdps",val:(wp.phys[0]+wp.phys[1])/2*wp.aps,id:"weapon:pdps"});
+    if(wp.ele.length){const ed=wp.ele.reduce((a,e)=>a+(e[0]+e[1])/2,0)*wp.aps;
+      it.mods.push({text:"元素 DPS ≈ "+Math.round(ed),kind:"weapon",key:"edps",val:ed,id:"weapon:edps"});}
+    if(wp.crit)it.mods.push({text:"暴击率 "+wp.crit+"%",kind:"weapon",key:"crit",val:wp.crit,id:"weapon:crit"});
+    it.mods.push({text:"每秒攻击 "+wp.aps,kind:"weapon",key:"aps",val:wp.aps,id:"weapon:aps"});
+  }
   for(const ln of head.slice(idx)){
     if(!isMod(ln))continue;
     const clean=ln.replace(/\s*\((?:implicit|基底|隐式|fractured|破裂|crafted|工艺|enchant|附魔|rune|符文)\)\s*$/i,"");
+    const cleanS=toSimp(clean).replace(/\(\d+(?:\.\d+)?-\d+(?:\.\d+)?\)/g,"");
     let tpl=null,val=null;
     if(/[a-zA-Z]/.test(clean)&&!/[一-鿿]/.test(clean)){
       tpl=normTpl(clean);
-      const nums=clean.match(/\d+(?:\.\d+)?/g);
+      const nums=clean.replace(/\(\d+(?:\.\d+)?-\d+(?:\.\d+)?\)/g,"").match(/\d+(?:\.\d+)?/g);
       val=nums?nums.reduce((a,b)=>a+ +b,0)/nums.length:null;
     }else{
-      for(const [re,t] of CN){const m=clean.match(re);if(m){tpl=t;const g=m.slice(1).filter(x=>x!==undefined);val=g.length?g.reduce((a,b)=>a+ +b,0)/g.length:null;break}}
+      for(const [re,t] of CN){const m=cleanS.match(re);if(m){tpl=t;const g=m.slice(1).filter(x=>x!==undefined);val=g.length?g.reduce((a,b)=>a+ +b,0)/g.length:null;break}}
     }
     const id=tpl?statsByTpl.get(tpl):null;
     it.mods.push({text:clean,tpl,id:id||null,val});
@@ -252,18 +295,23 @@ function esc(s){return String(s).replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;","
 function selectedMods(){
   const out=[];
   item.mods.forEach((m,i)=>{const c=$("chk"+i);if(m.id&&c&&c.checked){
-    const v=parseFloat($("min"+i).value);out.push({id:m.id,text:m.text,val:m.val,min:isNaN(v)?null:v});}});
+    const v=parseFloat($("min"+i).value);out.push({id:m.id,text:m.text,val:m.val,min:isNaN(v)?null:v,kind:m.kind||'stat',key:m.key||null});}});
   return out;
 }
 function buildQuery(mods,opt){
+  const statMods=mods.filter(m=>m.kind!=="weapon"), wepMods=mods.filter(m=>m.kind==="weapon"&&m.min!=null);
   const q={status:{option:opt.status},stats:[{type:opt.count?"count":"and",
-    filters:mods.map(m=>{const f={id:m.id};if(m.min!=null)f.value={min:m.min};return f}),
-    ...(opt.count?{value:{min:opt.count}}:{})}]};
+    filters:statMods.map(m=>{const f={id:m.id};if(m.min!=null)f.value={min:m.min};return f}),
+    ...(opt.count?{value:{min:Math.min(opt.count,statMods.length)}}:{})}]};
   if(opt.base&&item.baseEn)q.type=item.baseEn;
   if(item.rarity==="unique"&&item.nameEn)q.name=item.nameEn;
   const tf={}; if(item.rarity!=="unique")tf.rarity={option:item.rarity};
   if(opt.ilvl&&item.ilvl)tf.ilvl={min:item.ilvl};
-  if(Object.keys(tf).length)q.filters={type_filters:{filters:tf}};
+  q.filters={};
+  if(Object.keys(tf).length)q.filters.type_filters={filters:tf};
+  if(wepMods.length){const wf={};for(const m of wepMods)wf[m.key]={min:Math.floor(m.min*100)/100};
+    q.filters.weapon_filters={filters:wf};}
+  if(!Object.keys(q.filters).length)delete q.filters;
   return {query:q,sort:{price:"asc"}};
 }
 function tradeUrl(queryObj){
@@ -359,20 +407,6 @@ function saveHist(listings,total){
   h.unshift({t:new Date().toLocaleString("zh-CN",{hour12:false}),name:item.name||item.base,base:item.base,
     total,suggest:priced.length?fmtEx(priced[Math.min(2,priced.length-1)].ex):null,league:$("league").value});
   localStorage.setItem("poe2pc_hist",JSON.stringify(h.slice(0,20)));renderHist();
-(function(){const st=loadState();if(!st)return;
-  if(st.input)$("input").value=st.input;
-  if(st.league)$("league").value=st.league;
-  if(st.status)$("status").value=st.status;
-  if(st.rangeRatio){rangeRatio=st.rangeRatio;
-    document.querySelectorAll("#rangeSeg button").forEach(x=>x.classList.toggle("on",+x.dataset.r===rangeRatio));}
-  $("sameBase").checked=st.sameBase!==false;$("sameIlvl").checked=!!st.sameIlvl;
-  if(st.item){item=st.item;renderItem();
-    if(st.mods)st.mods.forEach((m,i)=>{if(!m)return;const c=$("chk"+i);if(c){c.checked=m.chk;$("min"+i).value=m.min}});
-    updateTradeLink();}
-  if(st.resultHtml){resultHtml=st.resultHtml;resultAt=st.resultAt||'';
-    const card=$("resultCard");card.hidden=false;
-    card.innerHTML='<div class=mut>上次查询结果'+(resultAt?'（'+esc(resultAt)+'）':'')+'，切回来已恢复，未重新查价</div>'+resultHtml;}
-})();
 }
 function renderHist(){
   const h=JSON.parse(localStorage.getItem("poe2pc_hist")||"[]");
@@ -399,6 +433,20 @@ document.querySelectorAll("#rangeSeg button").forEach(b=>b.onclick=()=>{
   rangeRatio=+b.dataset.r; if(item)renderItem(); saveState();
 });
 renderHist();
+(function(){const st=loadState();if(!st)return;
+  if(st.input)$("input").value=st.input;
+  if(st.league)$("league").value=st.league;
+  if(st.status)$("status").value=st.status;
+  if(st.rangeRatio){rangeRatio=st.rangeRatio;
+    document.querySelectorAll("#rangeSeg button").forEach(x=>x.classList.toggle("on",+x.dataset.r===rangeRatio));}
+  $("sameBase").checked=st.sameBase!==false;$("sameIlvl").checked=!!st.sameIlvl;
+  if(st.item){item=st.item;renderItem();
+    if(st.mods)st.mods.forEach((m,i)=>{if(!m)return;const c=$("chk"+i);if(c){c.checked=m.chk;$("min"+i).value=m.min}});
+    updateTradeLink();}
+  if(st.resultHtml){resultHtml=st.resultHtml;resultAt=st.resultAt||'';
+    const card=$("resultCard");card.hidden=false;
+    card.innerHTML='<div class=mut>上次查询结果'+(resultAt?'（'+esc(resultAt)+'）':'')+'，切回来已恢复，未重新查价</div>'+resultHtml;}
+})();
 Promise.all([
   fetch("stats.json").then(r=>r.json()),
   fetch("names.json").then(r=>r.json()),
