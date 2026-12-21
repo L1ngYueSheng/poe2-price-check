@@ -1,0 +1,393 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>PoE2 装备查价（网页版）</title>
+<style>
+:root{--bg:#14100c;--card:#1f1913;--line:#3a2f22;--txt:#e8dcc8;--mut:#a89880;--acc:#d9a441;--good:#7fc97f;--bad:#e07a6a}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--txt);font:15px/1.55 -apple-system,"PingFang SC","Microsoft YaHei",sans-serif}
+main{max-width:760px;margin:0 auto;padding:16px 14px 48px}
+h1{font-size:22px;margin:8px 0 2px;color:var(--acc)} .sub{color:var(--mut);font-size:13px;margin-bottom:14px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:14px;margin-bottom:14px}
+textarea{width:100%;min-height:130px;background:#120e0a;color:var(--txt);border:1px solid var(--line);border-radius:8px;padding:10px;font:13px/1.5 monospace}
+button{background:var(--acc);color:#1a130a;border:0;border-radius:8px;padding:10px 18px;font-size:15px;font-weight:600;cursor:pointer}
+button:disabled{opacity:.5;cursor:wait}button.ghost{background:transparent;color:var(--acc);border:1px solid var(--acc)}
+select,input[type=number]{background:#120e0a;color:var(--txt);border:1px solid var(--line);border-radius:6px;padding:6px 8px}
+.row{display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin:10px 0}
+.mod{display:flex;gap:8px;align-items:center;padding:7px 0;border-bottom:1px dashed #2c2318}
+.mod label{flex:1}.mod input[type=number]{width:76px}.mod.unmapped{color:var(--mut)}
+.tag{font-size:11px;border:1px solid var(--line);border-radius:4px;padding:0 5px;color:var(--mut);white-space:nowrap}
+.seg{display:inline-flex;border:1px solid var(--line);border-radius:8px;overflow:hidden}
+.seg button{background:transparent;color:var(--mut);border-radius:0;padding:7px 13px;font-size:14px}
+.seg button.on{background:var(--acc);color:#1a130a}
+.price{font-size:26px;color:var(--acc);font-weight:700}.mut{color:var(--mut);font-size:13px}
+table{width:100%;border-collapse:collapse;font-size:13px}td,th{padding:6px 4px;border-bottom:1px solid #2c2318;text-align:left}
+a{color:var(--acc)} .err{color:var(--bad)} .note{color:var(--good);font-size:13px}
+.hist{font-size:13px;color:var(--mut)} .hist div{padding:5px 0;border-bottom:1px dashed #2c2318}
+</style>
+</head>
+<body><main>
+<h1>PoE2 装备查价</h1>
+<div class="sub">网页版只支持文本粘贴：游戏里鼠标悬停装备按 Ctrl+C，粘贴到下面（英文 / 简体中文都行）。截图识别请用 Muse 里的空间版。数据来自国际服官方市集，价格换算成崇高石。</div>
+
+<div class="card">
+<textarea id="input" placeholder="把 Ctrl+C 复制的装备文本粘贴到这里…"></textarea>
+<div class="row">
+<button id="parseBtn">解析装备</button>
+<button class="ghost" id="sampleBtn">填入示例</button>
+<label class="mut">赛季 <select id="league"></select></label>
+<label class="mut">交易 <select id="status">
+<option value="securable">即时买断</option><option value="online">在线当面</option><option value="any">全部（含离线）</option>
+</select></label>
+</div>
+<div class="mut" id="rateInfo">汇率加载中…</div>
+</div>
+
+<div class="card" id="itemCard" hidden>
+<div id="itemHead"></div>
+<div class="row"><span class="mut">比价范围</span>
+<span class="seg" id="rangeSeg">
+<button data-r="0.85">精确</button><button data-r="0.65" class="on">宽松</button><button data-r="0.45">很宽松</button>
+</span>
+<label class="mut"><input type="checkbox" id="sameBase" checked> 同底材</label>
+<label class="mut"><input type="checkbox" id="sameIlvl"> 物等不低于</label>
+</div>
+<div id="mods"></div>
+<div class="row">
+<button id="searchBtn">开始查价</button>
+<a id="tradeLink" target="_blank" rel="noopener">在官方市集打开（属性已自动填好）</a>
+</div>
+<div class="mut" id="searchMsg"></div>
+</div>
+
+<div class="card" id="resultCard" hidden></div>
+
+<div class="card"><b>查价历史</b><div class="hist" id="hist"></div></div>
+<div class="mut">说明：中文词缀靠内置映射表对应到官方词缀，标「未参与比价」的词缀没映射上（不影响其他词缀比价）；英文文本解析最准。连续查价可能触发市集限流，页面会自动等冷却再重试。转发服务不稳定时会自动切换备用。</div>
+</main>
+<script>
+"use strict";
+const $=id=>document.getElementById(id);
+const LEAGUES=["Conquerors of Wraeclast","HC Conquerors of Wraeclast","Standard","Hardcore"];
+let statsByTpl=new Map(), names={}, rate={divine:310,chaos:12.7,cur:{}}, item=null, rangeRatio=0.65;
+
+const PROXIES=[
+ u=>"https://corsproxy.site/?"+u,
+ u=>"https://api.codetabs.com/v1/proxy/?quest="+encodeURIComponent(u),
+ u=>"https://api.allorigins.win/raw?url="+encodeURIComponent(u),
+ u=>"https://cors.eu.org/"+u,
+];
+const sleep=ms=>new Promise(r=>setTimeout(r,ms));
+let lastReq=0;
+async function tradeFetch(url,opts,msg){
+  for(let attempt=0;attempt<3;attempt++){
+    let lastErr=null;
+    for(const px of PROXIES){
+      const wait=Math.max(0,1200-(Date.now()-lastReq)); if(wait)await sleep(wait);
+      lastReq=Date.now();
+      try{
+        const r=await fetch(px(url),opts);
+        if(r.status===429){
+          const ra=parseInt(r.headers.get("Retry-After")||"15",10);
+          if(msg)msg("被市集限流了，等 "+ra+" 秒自动重试…");
+          await sleep(Math.min(ra,60)*1000+500); lastErr=new Error("429"); break;
+        }
+        const t=await r.text();
+        let j; try{j=JSON.parse(t)}catch(e){throw new Error("转发返回非 JSON（"+r.status+"）")}
+        if(j.error) throw new Error(typeof j.error==="string"?j.error:(j.error.message||"市集接口报错"));
+        return j;
+      }catch(e){ lastErr=e; }
+    }
+    if(attempt<2) await sleep(2000);
+    else throw lastErr||new Error("请求失败");
+  }
+}
+
+/* ---------- 中文词缀 -> 英文模板 ---------- */
+const CN=[
+ [/\+?([\d.]+)%\s*(?:火焰|火)抗性/,"#% to Fire Resistance"],
+ [/\+?([\d.]+)%\s*(?:冰霜|冰冷|冰)抗性/,"#% to Cold Resistance"],
+ [/\+?([\d.]+)%\s*(?:闪电|电)抗性/,"#% to Lightning Resistance"],
+ [/\+?([\d.]+)%\s*混沌抗性/,"#% to Chaos Resistance"],
+ [/\+?([\d.]+)%\s*(?:全部|所有)元素抗性/,"#% to all Elemental Resistances"],
+ [/\+?([\d.]+)%\s*(?:火焰|火)抗性上限/,"#% to Maximum Fire Resistance"],
+ [/\+?([\d.]+)%\s*(?:冰霜|冰冷|冰)抗性上限/,"#% to Maximum Cold Resistance"],
+ [/\+?([\d.]+)%\s*(?:闪电|电)抗性上限/,"#% to Maximum Lightning Resistance"],
+ [/\+?([\d.]+)%\s*混沌抗性上限/,"#% to Maximum Chaos Resistance"],
+ [/增加\s*([\d.]+)%\s*最大生命|([\d.]+)%\s*(?:提高|增加)最大生命/,"#% increased maximum Life"],
+ [/\+?([\d.]+)\s*(?:点)?最大生命/,"# to maximum Life"],
+ [/增加\s*([\d.]+)%\s*最大魔力|([\d.]+)%\s*(?:提高|增加)最大魔力/,"#% increased maximum Mana"],
+ [/\+?([\d.]+)\s*(?:点)?最大魔力/,"# to maximum Mana"],
+ [/增加\s*([\d.]+)%\s*最大能量护盾|([\d.]+)%\s*(?:提高|增加)最大能量护盾/,"#% increased maximum Energy Shield"],
+ [/\+?([\d.]+)\s*(?:点)?最大能量护盾/,"# to maximum Energy Shield"],
+ [/([\d.]+)%\s*(?:提高|增加)精魂|增加\s*([\d.]+)%\s*精魂/,"#% increased Spirit"],
+ [/\+?([\d.]+)\s*(?:点)?精魂/,"# to Spirit"],
+ [/\+?([\d.]+)\s*(?:点)?(?:全部|所有)属性/,"# to all Attributes"],
+ [/\+?([\d.]+)\s*(?:点)?力量/,"# to Strength"],
+ [/\+?([\d.]+)\s*(?:点)?敏捷/,"# to Dexterity"],
+ [/\+?([\d.]+)\s*(?:点)?智慧|\+?([\d.]+)\s*(?:点)?智力/,"# to Intelligence"],
+ [/([\d.]+)%\s*(?:提高|增加)护甲|增加\s*([\d.]+)%\s*护甲/,"#% increased Armour"],
+ [/\+?([\d.]+)\s*(?:点)?护甲/,"# to Armour"],
+ [/([\d.]+)%\s*(?:提高|增加)闪避|增加\s*([\d.]+)%\s*闪避/,"#% increased Evasion Rating"],
+ [/\+?([\d.]+)\s*(?:点)?闪避/,"# to Evasion Rating"],
+ [/([\d.]+)%\s*(?:提高|增加)能量护盾|增加\s*([\d.]+)%\s*能量护盾/,"#% increased Energy Shield"],
+ [/([\d.]+)%\s*(?:提高|增加)移动速度|移动速度(?:提高|增加)\s*([\d.]+)%/,"#% increased Movement Speed"],
+ [/([\d.]+)%\s*(?:提高|增加)攻击速度|攻击速度(?:提高|增加)\s*([\d.]+)%/,"#% increased Attack Speed"],
+ [/([\d.]+)%\s*(?:提高|增加)施法速度|施法速度(?:提高|增加)\s*([\d.]+)%/,"#% increased Cast Speed"],
+ [/([\d.]+)%\s*(?:提高|增加)暴击率|暴击率(?:提高|增加)\s*([\d.]+)%/,"#% increased Critical Hit Chance"],
+ [/\+?([\d.]+)%\s*暴击伤害(?:加成|倍率)/,"#% to Critical Damage Bonus"],
+ [/([\d.]+)%\s*(?:提高|增加)暴击伤害|暴击伤害(?:提高|增加)\s*([\d.]+)%/,"#% increased Critical Damage Bonus"],
+ [/附加\s*([\d.]+)\s*[-~至到]\s*([\d.]+)\s*(?:点)?物理伤害/,"Adds # to # Physical Damage"],
+ [/附加\s*([\d.]+)\s*[-~至到]\s*([\d.]+)\s*(?:点)?(?:火焰|火)伤害/,"Adds # to # Fire Damage"],
+ [/附加\s*([\d.]+)\s*[-~至到]\s*([\d.]+)\s*(?:点)?(?:冰霜|冰冷|冰)伤害/,"Adds # to # Cold Damage"],
+ [/附加\s*([\d.]+)\s*[-~至到]\s*([\d.]+)\s*(?:点)?(?:闪电|电)伤害/,"Adds # to # Lightning Damage"],
+ [/附加\s*([\d.]+)\s*[-~至到]\s*([\d.]+)\s*(?:点)?混沌伤害/,"Adds # to # Chaos Damage"],
+ [/([\d.]+)%\s*(?:提高|增加)物理伤害|物理伤害(?:提高|增加)\s*([\d.]+)%/,"#% increased Physical Damage"],
+ [/([\d.]+)%\s*(?:提高|增加)(?:火焰|火)伤害/,"#% increased Fire Damage"],
+ [/([\d.]+)%\s*(?:提高|增加)(?:冰霜|冰冷|冰)伤害/,"#% increased Cold Damage"],
+ [/([\d.]+)%\s*(?:提高|增加)(?:闪电|电)伤害/,"#% increased Lightning Damage"],
+ [/([\d.]+)%\s*(?:提高|增加)混沌伤害/,"#% increased Chaos Damage"],
+ [/([\d.]+)%\s*(?:提高|增加)元素伤害/,"#% increased Elemental Damage"],
+ [/([\d.]+)%\s*(?:提高|增加)法术伤害/,"#% increased Spell Damage"],
+ [/([\d.]+)%\s*(?:提高|增加)近战伤害/,"#% increased Melee Damage"],
+ [/([\d.]+)%\s*(?:提高|增加)投射物速度/,"#% increased Projectile Speed"],
+ [/([\d.]+)%\s*(?:提高|增加)范围效果|([\d.]+)%\s*(?:提高|增加)效果范围/,"#% increased Area of Effect"],
+ [/([\d.]+)%\s*(?:提高|增加)技能持续时间/,"#% increased Skill Effect Duration"],
+ [/([\d.]+)%\s*(?:提高|增加)冷却回复速度|([\d.]+)%\s*(?:提高|增加)冷却恢复速度/,"#% increased Cooldown Recovery Rate"],
+ [/\+?([\d.]+)\s*(?:点)?命中值|\+?([\d.]+)\s*(?:点)?命中/,"# to Accuracy Rating"],
+ [/每秒回复\s*([\d.]+)%\s*最大生命/,"Regenerate #% of maximum Life per second"],
+ [/([\d.]+)%\s*(?:提高|增加)魔力回复速度/,"#% increased Mana Regeneration Rate"],
+ [/([\d.]+)%\s*(?:提高|增加)生命回复速度/,"#% increased Life Regeneration rate"],
+ [/击杀(?:敌人)?回复\s*([\d.]+)\s*(?:点)?生命|击杀获得\s*([\d.]+)\s*(?:点)?生命/,"Gain # Life per Enemy Killed"],
+ [/击杀(?:敌人)?回复\s*([\d.]+)\s*(?:点)?魔力|击杀获得\s*([\d.]+)\s*(?:点)?魔力/,"Gain # Mana per Enemy Killed"],
+ [/([\d.]+)%\s*(?:提高|增加)物品稀有度|物品稀有度(?:提高|增加)\s*([\d.]+)%/,"#% increased Rarity of Items found"],
+ [/\+?([\d.]+)%\s*格挡率|\+?([\d.]+)%\s*格挡几率/,"#% to Block chance"],
+ [/([\d.]+)%\s*(?:提高|增加)格挡/,"#% increased Block chance"],
+ [/([\d.]+)%\s*(?:提高|增加)晕眩门槛/,"#% increased Stun Threshold"],
+ [/所有近战技能等级\s*\+([\d.]+)|\+([\d.]+)\s*所有近战技能等级/,"# to Level of all Melee Skills"],
+ [/所有投射物技能等级\s*\+([\d.]+)|\+([\d.]+)\s*所有投射物技能等级/,"# to Level of all Projectile Skills"],
+ [/所有法术技能等级\s*\+([\d.]+)|\+([\d.]+)\s*所有法术技能等级/,"# to Level of all Spell Skills"],
+ [/所有召唤生物技能等级\s*\+([\d.]+)|\+([\d.]+)\s*所有召唤生物技能等级/,"# to Level of all Minion Skills"],
+ [/所有技能等级\s*\+([\d.]+)|\+([\d.]+)\s*所有技能等级/,"# to Level of all Skills"],
+ [/召唤生物造成(?:的)?伤害(?:提高|增加)\s*([\d.]+)%|([\d.]+)%\s*(?:提高|增加)召唤生物伤害/,"Minions deal #% increased Damage"],
+ [/召唤生物(?:的)?最大生命(?:提高|增加)\s*([\d.]+)%/,"Minions have #% increased maximum Life"],
+ [/获得相当于伤害\s*([\d.]+)%\s*的额外(?:火焰|火)伤害/,"Gain #% of Damage as Extra Fire Damage"],
+ [/获得相当于伤害\s*([\d.]+)%\s*的额外(?:冰霜|冰冷|冰)伤害/,"Gain #% of Damage as Extra Cold Damage"],
+ [/获得相当于伤害\s*([\d.]+)%\s*的额外(?:闪电|电)伤害/,"Gain #% of Damage as Extra Lightning Damage"],
+ [/获得相当于伤害\s*([\d.]+)%\s*的额外混沌伤害/,"Gain #% of Damage as Extra Chaos Damage"],
+ [/([\d.]+)%\s*(?:提高|增加)持续伤害/,"#% increased Damage over Time"],
+ [/命中时有\s*([\d.]+)%\s*(?:的)?几率使敌人中毒|([\d.]+)%\s*几率中毒/,"#% chance to Poison on Hit"],
+ [/([\d.]+)%\s*(?:提高|增加)药剂充能获取|([\d.]+)%\s*(?:提高|增加)药水充能/,"#% increased Flask Charges gained"],
+ [/([\d.]+)%\s*(?:提高|增加)护符充能获取/,"#% increased Charm Charges gained"],
+];
+
+/* ---------- 解析 ---------- */
+function normTpl(s){return s.replace(/\(\d+(?:\.\d+)?-\d+(?:\.\d+)?\)/g,"#").replace(/\d+(?:\.\d+)?/g,"#").replace(/^\+/,"").trim()}
+function parseItem(text){
+  const lines=text.split(/\r?\n/).map(s=>s.trim()).filter(Boolean);
+  const it={name:"",base:"",rarity:"rare",ilvl:0,mods:[]};
+  let head=[];
+  for(const ln of lines){
+    if(ln==="--------")continue;
+    let m;
+    if(m=ln.match(/^(?:Item Class|物品类别|物品分類)[:：]\s*(.+)/)){it.cls=m[1];continue}
+    if(m=ln.match(/^(?:Rarity|稀有度)[:：]\s*(.+)/)){
+      const r=m[1].toLowerCase();
+      it.rarity=/unique|传奇|傳奇/.test(r)?"unique":/magic|魔法/.test(r)?"magic":/normal|普通/.test(r)?"normal":"rare";continue}
+    if(m=ln.match(/^(?:Item Level|物品等级|物品等級)[:：]\s*(\d+)/)){it.ilvl=+m[1];continue}
+    if(/^(Quality|品质|品質|Requirements|需求|Level|等级|等級|Str|Dex|Int|力量|敏捷|智慧|Sockets|插槽|Stack Size|堆叠|Corrupted|已腐化|Mirrored|已镜像|Identified|未鉴定|Unidentified|Note|备注|物理伤害|元素伤害|暴击率|每秒攻击次数|护甲|闪避值|能量护盾|格挡率|Physical Damage|Elemental Damage|Critical Hit Chance|Attacks per Second|Armour|Evasion Rating|Energy Shield|Block chance)[:：]/.test(ln))continue;
+    head.push(ln);
+  }
+  // 前两行非词缀行是名字/底材（稀有/传奇两行，魔法/普通一行）
+  const isMod=ln=>/\d/.test(ln)&&/[a-zA-Z\u4e00-\u9fff]/.test(ln);
+  let idx=0;
+  if(it.rarity==="rare"||it.rarity==="unique"){it.name=head[0]||"";it.base=head[1]||"";idx=2}
+  else{it.base=head[0]||"";idx=1}
+  // 魔法装底材带前后缀，尝试在 names 里找包含的底材
+  it.baseEn=names[it.base]||(/^[A-Za-z]/.test(it.base)?it.base:"");
+  if(!it.baseEn&&it.base){for(const k in names){if(it.base.includes(k)&&k.length>=3){it.baseEn=names[k];break}}}
+  it.nameEn=names[it.name]||(/^[A-Za-z]/.test(it.name)?it.name:"");
+  for(const ln of head.slice(idx)){
+    if(!isMod(ln))continue;
+    const clean=ln.replace(/\s*\((?:implicit|基底|隐式|fractured|破裂|crafted|工艺|enchant|附魔|rune|符文)\)\s*$/i,"");
+    let tpl=null,val=null;
+    if(/[a-zA-Z]/.test(clean)&&!/[一-鿿]/.test(clean)){
+      tpl=normTpl(clean);
+      const nums=clean.match(/\d+(?:\.\d+)?/g);
+      val=nums?nums.reduce((a,b)=>a+ +b,0)/nums.length:null;
+    }else{
+      for(const [re,t] of CN){const m=clean.match(re);if(m){tpl=t;const g=m.slice(1).filter(x=>x!==undefined);val=g.length?g.reduce((a,b)=>a+ +b,0)/g.length:null;break}}
+    }
+    const id=tpl?statsByTpl.get(tpl):null;
+    it.mods.push({text:clean,tpl,id:id||null,val});
+  }
+  return it;
+}
+function renderItem(){
+  $("itemCard").hidden=false;
+  $("itemHead").innerHTML="<b>"+esc(item.name||item.base)+"</b> <span class=mut>"+esc(item.base)+
+    (item.baseEn&&item.baseEn!==item.base?"（"+esc(item.baseEn)+"）":"")+
+    (item.ilvl?" · 物等 "+item.ilvl:"")+" · "+({rare:"稀有",unique:"传奇",magic:"魔法",normal:"普通"}[item.rarity])+"</span>"+
+    (!item.baseEn&&item.base?"<div class=err>底材没对上英文名，将不按同底材搜索</div>":"");
+  $("mods").innerHTML=item.mods.map((m,i)=>{
+    if(!m.id)return '<div class="mod unmapped"><input type=checkbox disabled><label>'+esc(m.text)+'</label><span class=tag>未参与比价</span></div>';
+    const min=m.val!=null?Math.floor(m.val*rangeRatio*10)/10:"";
+    return '<div class=mod><input type=checkbox id="chk'+i+'" checked><label for="chk'+i+'">'+esc(m.text)+'</label>'+
+      '<span class=mut>下限</span><input type=number id="min'+i+'" step="any" value="'+min+'"></div>';
+  }).join("")||'<div class=mut>没解析到词缀，检查一下粘贴的文本</div>';
+  document.querySelectorAll("#mods input").forEach(el=>el.oninput=updateTradeLink);
+  updateTradeLink();
+}
+function esc(s){return String(s).replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]))}
+function selectedMods(){
+  const out=[];
+  item.mods.forEach((m,i)=>{const c=$("chk"+i);if(m.id&&c&&c.checked){
+    const v=parseFloat($("min"+i).value);out.push({id:m.id,text:m.text,val:m.val,min:isNaN(v)?null:v});}});
+  return out;
+}
+function buildQuery(mods,opt){
+  const q={status:{option:opt.status},stats:[{type:opt.count?"count":"and",
+    filters:mods.map(m=>{const f={id:m.id};if(m.min!=null)f.value={min:m.min};return f}),
+    ...(opt.count?{value:{min:opt.count}}:{})}]};
+  if(opt.base&&item.baseEn)q.type=item.baseEn;
+  if(item.rarity==="unique"&&item.nameEn)q.name=item.nameEn;
+  const tf={}; if(item.rarity!=="unique")tf.rarity={option:item.rarity};
+  if(opt.ilvl&&item.ilvl)tf.ilvl={min:item.ilvl};
+  if(Object.keys(tf).length)q.filters={type_filters:{filters:tf}};
+  return {query:q,sort:{price:"asc"}};
+}
+function tradeUrl(queryObj){
+  return "https://www.pathofexile.com/trade2/search/poe2/"+encodeURIComponent($("league").value)+"?q="+encodeURIComponent(JSON.stringify(queryObj));
+}
+function updateTradeLink(){
+  if(!item)return;
+  const mods=selectedMods();
+  $("tradeLink").href=tradeUrl(buildQuery(mods,{status:$("status").value,base:$("sameBase").checked,ilvl:$("sameIlvl").checked}));
+}
+
+/* ---------- 查价 ---------- */
+function curToEx(amount,cur){
+  if(cur==="exalted")return amount;
+  if(cur==="divine")return amount*rate.divine;
+  if(cur==="chaos")return amount*rate.chaos;
+  const v=rate.cur[cur]; return v?amount*v:null;
+}
+const CUR_ZH={exalted:"崇高",divine:"神圣",chaos:"混沌",regal:"富豪",vaal:"瓦尔",alch:"点金",chance:"机会",annul:"剥离",mirror:"镜子",transmute:"蜕变",aug:"增幅",exalt:"崇高"};
+async function search(){
+  const mods=selectedMods();
+  if(!mods.length){$("searchMsg").textContent="至少勾选一条能比价的词缀";return}
+  const btn=$("searchBtn");btn.disabled=true;
+  const msg=t=>$("searchMsg").textContent=t;
+  const league=$("league").value, status=$("status").value;
+  const scale=(ms,f)=>ms.map(m=>({...m,min:m.min==null?null:Math.floor(m.min*f*10)/10}));
+  const noMin=ms=>ms.map(m=>({...m,min:null}));
+  const rounds=[
+    {label:"按当前条件",mods,opt:{status,base:$("sameBase").checked,ilvl:$("sameIlvl").checked}},
+    {label:"已再降下限",mods:scale(mods,0.7),opt:{status,base:$("sameBase").checked,ilvl:false}},
+    {label:"已放宽为至少 "+Math.max(2,Math.ceil(mods.length*0.6))+" 条词缀达标，并取消底材/物等限制",
+     mods:scale(mods,0.7),opt:{status,base:false,ilvl:false,count:Math.max(2,Math.ceil(mods.length*0.6))}},
+    {label:"已放宽到只要求词缀存在（至少 "+Math.max(1,Math.ceil(mods.length/2))+" 条，含离线挂单）",
+     mods:noMin(mods),opt:{status:"any",base:false,ilvl:false,count:Math.max(1,Math.ceil(mods.length/2))}},
+  ];
+  try{
+    let found=null;
+    for(let i=0;i<rounds.length;i++){
+      const r=rounds[i], q=buildQuery(r.mods,r.opt);
+      msg("搜索中（第 "+(i+1)+" 轮）…");
+      const s=await tradeFetch("https://www.pathofexile.com/api/trade2/search/poe2/"+encodeURIComponent(league),
+        {method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(q)},msg);
+      const total=s.total??(s.result?s.result.length:0);
+      if(total>=8||i===rounds.length-1){found={s,total,round:r,query:q};break}
+      msg("同类只有 "+total+" 件，自动放宽范围再搜…");
+    }
+    const {s,total,round,query}=found;
+    let listings=[];
+    if(s.result&&s.result.length){
+      msg("拉取在售列表…");
+      const f=await tradeFetch("https://www.pathofexile.com/api/trade2/fetch/"+s.result.slice(0,10).join(",")+"?query="+encodeURIComponent(s.id),{},msg);
+      listings=(f.result||[]).filter(Boolean).map(r=>({
+        name:(r.item.name?r.item.name+" ":"")+r.item.typeLine,
+        price:r.listing.price,account:r.listing.account.name,
+        ex:r.listing.price?curToEx(r.listing.price.amount,r.listing.price.currency):null,
+        ilvl:r.item.ilvl}));
+    }
+    renderResult(listings,total,round,query);
+    saveHist(listings,total);
+    msg("");
+  }catch(e){
+    msg("查价失败："+e.message+"。可能是转发服务或市集限流，等十几秒再试，或点上面的官方市集链接手动看。");
+  }finally{btn.disabled=false}
+}
+function fmtEx(v){return v>=100?Math.round(v):v>=10?Math.round(v*10)/10:Math.round(v*100)/100}
+function renderResult(listings,total,round,query){
+  const card=$("resultCard");card.hidden=false;
+  const priced=listings.filter(l=>l.ex!=null).sort((a,b)=>a.ex-b.ex);
+  let html="";
+  if(!listings.length){
+    html="<b>没搜到可比价的在售装备（共 0 件）</b><div class=mut>试着取消几条词缀或换「全部」交易方式。</div>";
+  }else if(priced.length){
+    const low=priced[0].ex, med=priced[Math.floor(priced.length/2)].ex;
+    const suggest=priced[Math.min(2,priced.length-1)].ex;
+    html='<div class=mut>建议挂价（参考最便宜几件）</div><div class=price>'+fmtEx(suggest)+' 崇高'+
+      (suggest>=rate.divine*0.5?" ≈ "+fmtEx(suggest/rate.divine)+" 神圣":"")+'</div>'+
+      '<div class=mut>在售共 '+total+' 件 · 最低 '+fmtEx(low)+' 崇高 · 中位 '+fmtEx(med)+' 崇高（1 神圣 ≈ '+Math.round(rate.divine)+' 崇高）</div>';
+  }
+  if(round.label!=="按当前条件")html+='<div class=note>同类太少，'+esc(round.label)+'。</div>';
+  html+='<div class=row><a target="_blank" rel="noopener" href="'+tradeUrl(query)+'">在官方市集打开这次搜索（属性已自动填好）</a></div>';
+  if(listings.length){
+    html+="<table><tr><th>装备</th><th>价格</th><th>≈崇高</th><th>卖家</th></tr>"+
+      listings.map(l=>"<tr><td>"+esc(l.name)+(l.ilvl?" <span class=mut>物等"+l.ilvl+"</span>":"")+"</td><td>"+
+        (l.price?l.price.amount+" "+(CUR_ZH[l.price.currency]||l.price.currency):"—")+"</td><td>"+
+        (l.ex!=null?fmtEx(l.ex):"—")+"</td><td>"+esc(l.account)+"</td></tr>").join("")+"</table>";
+  }
+  card.innerHTML=html;
+  card.scrollIntoView({behavior:"smooth"});
+}
+function saveHist(listings,total){
+  const priced=listings.filter(l=>l.ex!=null).sort((a,b)=>a.ex-b.ex);
+  const h=JSON.parse(localStorage.getItem("poe2pc_hist")||"[]");
+  h.unshift({t:new Date().toLocaleString("zh-CN",{hour12:false}),name:item.name||item.base,base:item.base,
+    total,suggest:priced.length?fmtEx(priced[Math.min(2,priced.length-1)].ex):null,league:$("league").value});
+  localStorage.setItem("poe2pc_hist",JSON.stringify(h.slice(0,20)));renderHist();
+}
+function renderHist(){
+  const h=JSON.parse(localStorage.getItem("poe2pc_hist")||"[]");
+  $("hist").innerHTML=h.length?h.map(x=>"<div>"+esc(x.t)+" · "+esc(x.name)+"（"+esc(x.base)+"）· 在售 "+x.total+" 件"+
+    (x.suggest!=null?" · 建议 "+x.suggest+" 崇高":"")+"</div>").join(""):'<div>还没有记录</div>';
+}
+
+/* ---------- 初始化 ---------- */
+$("league").innerHTML=LEAGUES.map(l=>'<option>'+l+'</option>').join("");
+$("parseBtn").onclick=()=>{
+  const t=$("input").value.trim();if(!t)return;
+  item=parseItem(t);renderItem();
+};
+$("sampleBtn").onclick=()=>{
+  $("input").value=["Item Class: Rings","Rarity: Rare","Doom Loop","Unset Ring","--------","Item Level: 82","--------",
+  "+85 to maximum Life","+38% to Fire Resistance","+31% to Lightning Resistance","+27 to Dexterity","15% increased Rarity of Items found"].join("\n");
+  item=parseItem($("input").value);renderItem();
+};
+$("searchBtn").onclick=search;
+$("status").onchange=updateTradeLink;$("sameBase").onchange=updateTradeLink;$("sameIlvl").onchange=updateTradeLink;$("league").onchange=updateTradeLink;
+document.querySelectorAll("#rangeSeg button").forEach(b=>b.onclick=()=>{
+  document.querySelectorAll("#rangeSeg button").forEach(x=>x.classList.remove("on"));b.classList.add("on");
+  rangeRatio=+b.dataset.r; if(item)renderItem();
+});
+renderHist();
+Promise.all([
+  fetch("stats.json").then(r=>r.json()),
+  fetch("names.json").then(r=>r.json()),
+  fetch("https://l1ngyuesheng.github.io/poe2-prices/data.json").then(r=>r.json()).catch(()=>null),
+]).then(([stats,nm,prices])=>{
+  for(const [id,text] of stats){const k=normTpl(text);if(!statsByTpl.has(k))statsByTpl.set(k,id)}
+  names=nm;
+  if(prices){
+    rate.divine=prices.divineInExalted;rate.chaos=prices.chaosInExalted;
+    const idMap={"regal-orb":"regal","vaal-orb":"vaal","orb-of-alchemy":"alch","orb-of-chance":"chance","orb-of-annulment":"annul","mirror":"mirror","orb-of-transmutation":"transmute","orb-of-augmentation":"aug"};
+    for(const i of prices.items){if(idMap[i.id])rate.cur[idMap[i.id]]=i.exalted}
+    $("rateInfo").textContent="汇率：1 神圣 ≈ "+Math.round(rate.divine)+" 崇高 · 1 混沌 ≈ "+fmtEx(rate.chaos)+" 崇高（"+prices.updatedAt.slice(0,16).replace("T"," ")+" UTC）";
+  }else $("rateInfo").textContent="汇率加载失败，用默认估算（1 神圣 ≈ 310 崇高）";
+}).catch(e=>{$("rateInfo").textContent="词缀表加载失败："+e.message});
+</script>
+</body></html>
