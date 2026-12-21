@@ -86,6 +86,7 @@ pre.worker-code{background:#120e0a;border:1px solid var(--line);border-radius:6p
 <div class="row">
 <button id="parseBtn">解析装备</button>
 <button class="ghost" id="sampleBtn">填入示例</button>
+<button class="ghost" id="clearBtn">清空</button>
 <label class="mut">赛季 <select id="league"></select></label>
 <label class="mut">交易 <select id="status">
 <option value="securable">即时买断</option><option value="online">在线当面</option><option value="any">全部（含离线）</option>
@@ -133,7 +134,7 @@ pre.worker-code{background:#120e0a;border:1px solid var(--line);border-radius:6p
 
 <div class="card" id="resultCard" hidden></div>
 
-<div class="card"><b>查价历史</b><div class="hist" id="hist"></div></div>
+<div class="card"><div class="row" style="margin:0 0 6px;justify-content:space-between"><b>查价历史</b><button class="ghost small" id="clearHistBtn" hidden>清空历史</button></div><div class="hist" id="hist"></div></div>
 <div class="mut">说明：已内置官方繁简词缀映射表（<span id="zhStatsCount">加载中</span> 条）+ 正则兜底。标「未参与比价」的词缀不影响其他词缀比价。系统会合并放宽阶梯、缓存 5 分钟内结果、自适应调节请求间隔以减少限流。</div>
 </main>
 <script>
@@ -1266,6 +1267,7 @@ function saveHist(listings,total,est){
 }
 function renderHist(){
   const h=JSON.parse(localStorage.getItem(LS_HIST)||"[]");
+  const cb=$("clearHistBtn");if(cb)cb.hidden=!h.length;
   $("hist").innerHTML=h.length?h.map(x=>"<div>"+esc(x.t)+" · "+esc(x.name)+"（"+esc(x.base)+"）· 在售 "+x.total+" 件"+
     (x.suggest!=null?" · 建议 "+x.suggest+" 崇高":x.range?" · 区间 "+esc(x.range):"")+"</div>").join(""):'<div>还没有记录</div>';
 }
@@ -1327,6 +1329,25 @@ $("sampleBtn").onclick=()=>{
   $("input").value=["Item Class: Rings","Rarity: Rare","Doom Loop","Unset Ring","--------","Item Level: 82","--------",
   "+85 to maximum Life","+38% to Fire Resistance","+31% to Lightning Resistance","+27 to Dexterity","15% increased Rarity of Items found"].join("\n");
   item=parseItem($("input").value);$("forceSearchBtn").hidden=true;renderItem();saveState();
+};
+$("clearBtn").onclick=()=>{
+  cancelRequested=true;
+  if(waitTimer){clearTimeout(waitTimer);waitTimer=null}
+  $("cancelWaitBtn").hidden=true;
+  $("input").value="";
+  item=null;resultHtml="";resultAt="";searching=false;
+  $("itemHead").innerHTML="";$("mods").innerHTML="";
+  $("itemCard").hidden=true;
+  $("resultCard").innerHTML="";$("resultCard").hidden=true;
+  $("forceSearchBtn").hidden=true;
+  $("searchMsg").textContent="";
+  $("tradeLink").removeAttribute("href");
+  saveState();
+  $("input").focus();
+};
+$("clearHistBtn").onclick=()=>{
+  localStorage.removeItem(LS_HIST);
+  renderHist();
 };
 $("searchBtn").onclick=()=>search(false);
 $("forceSearchBtn").onclick=()=>search(true);
